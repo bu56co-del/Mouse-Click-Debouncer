@@ -20,14 +20,14 @@ strictly phase by phase.
 
 ## Toolchain & versions
 
-- **Package manifest:** `swift-tools-version: 5.9` — builds with Swift 5.9+
-  (Xcode 15 or newer, or the matching Command Line Tools).
+- **Scaffolded and CI-verified with:** Apple **Swift 6.1.2**
+  (swiftlang-6.1.2.1.2) / **Xcode 16.4** (build 16F6) on GitHub's `macos-15`
+  arm64 runner — the authoritative full-macOS build. A secondary Linux job
+  (official `swift:6.1` container) builds and tests the pure logic.
+- **Package manifest:** `swift-tools-version: 5.9`, so anything from Swift 5.9
+  / Xcode 15 up builds it (or the matching Command Line Tools).
 - **Deployment target:** macOS 13.0 (Apple Silicon and Intel; developed for an
   M3 Pro).
-- **CI-verified toolchains:** GitHub Actions `macos-15` runner (Xcode 16 line —
-  the authoritative full-macOS build) and Swift 6.1 on Linux (pure logic +
-  tests only). Exact versions are printed in each CI run's "Swift version"
-  step.
 - **Dependencies:** none, by design.
 
 ## Build & run
