@@ -13,6 +13,11 @@
 
 import AppKit
 
+// Line-buffer stdout: under launchd it is redirected to
+// ~/Library/Logs/ClickGuard.log, which stdio would otherwise fully buffer —
+// making `tail -f` of the suppression log lag by kilobytes.
+setvbuf(stdout, nil, _IOLBF, 0)
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let delegate = AppDelegate()

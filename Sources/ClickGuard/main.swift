@@ -114,6 +114,12 @@ func run(with config: Config) {
 
 // ---- Top-level entry --------------------------------------------------------
 
+// Line-buffer stdout even when it is NOT a terminal (e.g. piped into
+// `tee observe.log`). Without this, stdio switches to full buffering for
+// non-TTY stdout and the live event log looks frozen until ~4-8 KB have
+// accumulated or the process exits.
+setvbuf(stdout, nil, _IOLBF, 0)
+
 do {
     let outcome = try Config.parse(arguments: Array(CommandLine.arguments.dropFirst()))
     switch outcome {
