@@ -32,6 +32,11 @@ let package = Package(
             dependencies: ["ClickGuardCore"],
             path: "Sources/ClickGuard"
         ),
+        .executableTarget(
+            name: "ClickGuardApp",
+            dependencies: ["ClickGuardCore"],
+            path: "Sources/ClickGuardApp"
+        ),
         .testTarget(
             name: "ClickGuardTests",
             dependencies: ["ClickGuardCore"],

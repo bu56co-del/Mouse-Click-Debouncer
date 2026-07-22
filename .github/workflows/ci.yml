@@ -53,6 +53,14 @@ jobs:
           echo "exit code: $code"
           test "$code" -eq 2
 
+      - name: Build ClickGuard.app bundle
+        run: |
+          ./Scripts/make-app.sh
+          codesign --verify --strict dist/ClickGuard.app
+          /usr/libexec/PlistBuddy -c 'Print :LSUIElement' dist/ClickGuard.app/Contents/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/ClickGuard.app/Contents/Info.plist
+          test -x dist/ClickGuard.app/Contents/MacOS/ClickGuard
+
   linux:
     name: Linux logic build & test
     runs-on: ubuntu-latest

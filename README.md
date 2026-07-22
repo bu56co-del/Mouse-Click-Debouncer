@@ -6,21 +6,19 @@ events system-wide with a CoreGraphics event tap and swallows down/up pairs
 that arrive faster than any human can click, so a dying mouse behaves like a
 healthy one.
 
-The authoritative build plan is [SPEC.md](SPEC.md). Development happens
-strictly phase by phase.
+The authoritative build plan is [SPEC.md](SPEC.md).
 
 ## Status
 
-- [x] **Phase 0 — Scaffold**: SPM executable, config parsing, Accessibility check
-- [x] **Phase 1 — Observe only**: tap that logs click intervals — *awaiting a
-      physical observation session to pick the threshold from real data*
-- [ ] **Phase 2 — DebounceEngine** + unit tests
-- [ ] **Phase 3 — Live suppression** + robustness
-- [ ] **Phase 4 — Menu-bar app**
-- [ ] **Phase 5 — Start at login**
+All phases are implemented and CI-verified (build + unit tests + bundling);
+the physical mouse checks are pending joint verification.
 
-Nothing is suppressed yet: Phase 1 passes every event through unchanged and
-only measures.
+- [x] **Phase 0 — Scaffold**: SPM executable, config parsing, Accessibility check
+- [x] **Phase 1 — Observe only**: interval logging (lives on as `--observe`)
+- [x] **Phase 2 — DebounceEngine**: pure pair-suppression logic, 36 unit tests
+- [x] **Phase 3 — Live suppression**: engine wired to the tap, robustness
+- [x] **Phase 4 — Menu-bar app**: toggle, threshold, counter, Quit
+- [x] **Phase 5 — Start at login**: LaunchAgent install/remove from the menu
 
 ## Toolchain & versions
 
@@ -32,101 +30,137 @@ only measures.
   / Xcode 15 up builds it (or the matching Command Line Tools).
 - **Deployment target:** macOS 13.0 (Apple Silicon and Intel; developed for an
   M3 Pro).
-- **Dependencies:** none, by design.
+- **Dependencies:** none, by design. No Xcode project either — the app bundle
+  is assembled from the SwiftPM build by `Scripts/make-app.sh`.
 
-## Build & run
+## The menu-bar app (the thing you'll actually use)
+
+```sh
+./Scripts/make-app.sh          # builds dist/ClickGuard.app (release, ad-hoc signed)
+mv dist/ClickGuard.app /Applications/
+open /Applications/ClickGuard.app
+```
+
+A mouse icon appears in the menu bar:
+
+- **Enabled** — master switch. Off = the tap is disabled, every event passes
+  untouched (chatter comes back). On = suppression resumes.
+- **Threshold** — 20–100 ms presets, applied live and remembered
+  (UserDefaults) across launches.
+- **Suppressed this session: N** — the chatter-pair counter.
+- **Start at Login** — writes/removes
+  `~/Library/LaunchAgents/local.clickguard.plist` (see Phase 5 notes below).
+- **Quit.**
+
+On first launch macOS shows the Accessibility prompt; grant **ClickGuard**
+(the app is its own entry now — this is *not* the Terminal entry the CLI
+uses). No relaunch needed: the app polls and starts the tap the moment
+access is granted.
+
+launchd runs redirect the suppression log to `~/Library/Logs/ClickGuard.log`
+(`tail -f` it to watch ClickGuard work).
+
+## The command-line tool (measurement & debugging)
 
 ```sh
 swift build            # compile
-swift test             # run unit tests (pure logic — no mouse needed)
+swift test             # 36 unit tests, no mouse needed
 
-# Run an observation session (phase 1) and keep a copy of the log:
-swift build && ./.build/debug/ClickGuard | tee -i ~/clickguard-observe.log
+# Live debouncing in the terminal (Ctrl-C stops and prints a summary):
+swift build && ./.build/debug/ClickGuard
+
+# Measure the mouse's actual chatter distribution (Phase 1 mode — nothing
+# is suppressed, every event is logged with its interval):
+./.build/debug/ClickGuard --observe | tee -i ~/clickguard-observe.log
 ```
-
-(`swift run ClickGuard -- <options>` works too — note the `--` separating
-SwiftPM's own arguments from ClickGuard's. Running the built binary directly
-keeps the Ctrl-C behaviour cleanest; `tee -i` keeps writing the log through
-Ctrl-C.)
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--threshold <ms>` | `50` | Up→down gap below which a click counts as chatter (1–1000). Phase 1 only *flags* such gaps in the log. |
-| `--buttons <list>` | `left` | Comma-separated: `left`, `right`, `other`, or `all`. Phase 1 observes all buttons regardless. |
-| `-v`, `--verbose` | off | Reserved for later phases; phase 1 logs everything anyway. |
-| `--version` / `--help` | | Print version / usage and exit. |
+| `--threshold <ms>` | `50` | Up→down gap below which a down + its up are swallowed (1–1000) |
+| `--buttons <list>` | `left` | Comma-separated: `left`, `right`, `other`, or `all` |
+| `--observe` | off | Observe-only: suppress nothing, log everything with intervals |
+| `-v`, `--verbose` | off | Also log events that pass through |
+| `--version` / `--help` | | Print version / usage and exit |
 
-## Running a Phase 1 observation session
+Log format: elapsed seconds, button, direction, gap since the previous event
+on that button. On a **DOWN** line the gap is the up→down interval — the
+chatter discriminator (chatter < ~30 ms, genuine double-clicks ~100–400 ms).
+In observe mode, gaps the threshold would catch are marked `<-- FAST`; in
+suppress mode, swallowed events are logged with their measured gap:
 
-1. Start ClickGuard (see above). Click around normally for a minute: a burst
-   of ordinary single clicks on the chattering button, a few deliberate
-   double-clicks, a few drags.
-2. Watch the log. Every line is: elapsed seconds, button, direction, and the
-   gap since the previous event *on that button*:
-
-   ```
-   [    5.123] left     DOWN        —      (first event on this button)
-   [    5.234] left     UP        111.2 ms
-   [    7.001] left     DOWN     1767.3 ms
-   [    7.112] left     UP        110.8 ms
-   [    7.119] left     DOWN        7.4 ms   <-- FAST: below the 50 ms threshold
-   [    7.171] left     UP         51.6 ms
-   ```
-
-   On a **DOWN** line the gap is the up→down interval — the thing that
-   separates chatter (typically < 30 ms) from genuine double-clicks
-   (~100–400 ms). Lines marked `FAST` are what the configured threshold
-   *would* suppress from Phase 3 on. On an **UP** line the gap is how long
-   the button was held.
-3. Press **Ctrl-C** — ClickGuard prints a per-button summary (event count,
-   smallest gap before a DOWN, how many fell below the threshold).
-4. Paste the log (or at least the FAST lines plus the summary) back into the
-   build session so the threshold default can be confirmed from data.
-
-If macOS ever disables the tap, ClickGuard re-enables it and logs
-`!! event tap was disabled by …` — mention it if you see it.
+```
+[    7.112] left     UP        110.8 ms
+[    7.119] left     DOWN  SUPPRESSED chatter down (gap 7.4 ms < 50 ms)
+[    7.171] left     UP    SUPPRESSED matching up (keeps the down/up pair balanced)
+```
 
 ## ⚠️ Accessibility permission — read this once
 
-ClickGuard needs the **Accessibility** permission to observe and (from
-Phase 3) suppress mouse events. On first run macOS shows a prompt; grant it
-under **System Settings → Privacy & Security → Accessibility**, then run
-ClickGuard again — the check does not wait, it prints instructions and exits.
+ClickGuard needs the **Accessibility** permission to observe and suppress
+mouse events (System Settings → Privacy & Security → Accessibility). Which
+entry needs enabling depends on how you run it:
 
-**The gotcha:** when you launch ClickGuard from a terminal, macOS attributes
-the permission to the **terminal app** (Terminal.app, iTerm2, …), *not* to the
-ClickGuard binary. So the entry to enable in the Accessibility list is your
-terminal. This surprises everyone once. Consequences:
+- **CLI from a terminal:** macOS attributes the permission to the *terminal
+  app* (Terminal.app, iTerm2, …), not to the ClickGuard binary. Granting it
+  to Terminal covers every rebuild. This surprises everyone once.
+- **ClickGuard.app:** the app is its own responsible process and gets its own
+  entry. Grant it once; rebuilding the app re-uses the ad-hoc identity, but
+  if the entry ever goes stale (toggle shows granted, tap still fails),
+  toggle it off/on or remove and re-add it.
 
-- Granting it to Terminal covers every rebuild — no re-granting after
-  `swift build`.
-- If you switch terminal apps, the new one needs its own grant.
-- The Phase 4 menu-bar app will be its own bundle and get its own entry.
+## Phase 5 — start at login, details
 
-## Design decisions so far
+"Start at Login" writes `~/Library/LaunchAgents/local.clickguard.plist`
+pointing at the running app's binary, with `RunAtLoad` and stdout/stderr
+redirected to `~/Library/Logs/ClickGuard.log`. Install/uninstall only touch
+the plist file — deliberately no immediate `launchctl bootstrap`/`bootout`
+(bootstrap would spawn a duplicate instance on the spot; bootout would kill a
+launchd-started app from under you). The change simply takes effect at the
+next login.
 
+Consequences:
+
+- Install from the app's **final location** (e.g. `/Applications`) — moving
+  ClickGuard.app afterwards orphans the plist; toggle Start at Login off/on
+  from the new location to fix it.
+- To stop it *immediately* without logging out:
+  `launchctl bootout gui/$UID/local.clickguard` (or just Quit from the menu).
+- A duplicate-instance guard makes whichever copy launches second quit
+  itself, so login item + manual launch never yields two menu icons.
+
+## Design decisions
+
+- **Suppress the pair, never just the down (SPEC §3.3):** a suppressed
+  chatter-down arms a flag that swallows its matching up too — apps must
+  never see an unbalanced up-without-down. The reference point for the
+  up→down gap is the last up that *passed*; suppressed ups don't move it, so
+  multi-bounce bursts within the threshold of the real up are all caught.
+  Boundary semantics: gap `< threshold` suppresses, gap `== threshold`
+  passes.
+- **Pure engine (SPEC §2):** `DebounceEngine` sees `(button, isDown,
+  timestampNanos)` and returns pass/suppress — no CoreGraphics types, no
+  clock, no I/O. That is what makes the 36-test suite possible without a
+  mouse.
 - **Timing source (SPEC §3.4):** `DispatchTime.now().uptimeNanoseconds` —
-  monotonic and genuinely nanoseconds on every Mac. `CGEvent.timestamp` is
-  mach absolute time, whose tick is *not* 1 ns on Apple Silicon; using it
-  naively gives silently wrong intervals on exactly the machines this tool
-  targets. One timestamp per event, taken once in the callback.
-- **`.defaultTap` from Phase 1 (SPEC §3.1):** the tap is created as an active
-  (modify-capable) tap even while observe-only, so the permission and plumbing
-  Phase 3 relies on are proven early. `.listenOnly` could never suppress.
-- **Tap re-enable handling already in Phase 1 (SPEC §3.5):** macOS can disable
-  a tap (watchdog timeout, certain user input); unhandled, the tool keeps
-  running but goes blind — which would silently corrupt an observation
-  session. Handled at the top of the callback; every re-enable is logged.
-- **Session tap, head insertion:** per-user session scope is all clicks need,
-  and inserting at the head means ClickGuard sees events before other mouse
-  utilities (e.g. LinearMouse) touch them.
+  monotonic, genuinely nanoseconds on every Mac. `CGEvent.timestamp` is mach
+  absolute time, whose tick is *not* 1 ns on Apple Silicon; using it naively
+  gives silently wrong intervals on exactly the machines this tool targets.
+- **Tap details (SPEC §3.1/§3.5):** `.cgSessionEventTap` at
+  `.headInsertEventTap` with `.defaultTap` (a `.listenOnly` tap could never
+  suppress). Only the six button events are tapped — no mouse-moves, no
+  scrolls — keeping the callback far from the watchdog. `.tapDisabledBy*`
+  pseudo-events re-enable the tap and are logged/counted; the menu toggle
+  sets an intentional-disable flag so it doesn't fight the re-enabler.
+- **SPM + bundling script instead of an Xcode project (Phase 4):** an app
+  bundle is a directory layout plus Info.plist plus signature;
+  `Scripts/make-app.sh` folds the SwiftPM release binary into
+  `dist/ClickGuard.app` (LSUIElement, ad-hoc signed) and CI verifies it.
+  One build system for CLI, app, tests, and CI.
+- **App state:** threshold persists via UserDefaults; Enabled always starts
+  on (a debouncer that silently stays off would defeat the point).
 - **Logging from the callback:** fine at click rates (a few events/second,
-  microseconds per line to stdout). The "keep the callback fast" rule matters
-  for high-frequency streams — which is why mouse-moves and scrolls are not
-  in the tap mask at all.
-- **Phase 1 observes all buttons** even though debouncing defaults to `left`:
-  the observation phase exists to gather data, and healthy-button intervals
-  make useful baselines.
+  microseconds per stdout line); high-frequency streams are exactly what the
+  tap mask excludes.
 
 ## Known limitations (by design — see SPEC.md §8)
 
@@ -140,22 +174,33 @@ terminal. This surprises everyone once. Consequences:
 ## Repository layout
 
 ```
-├── Package.swift                 SPM manifest (executable + test target)
-├── Sources/ClickGuard/
-│   ├── main.swift                entry: args → permission check → start tap → run loop
-│   ├── EventTapController.swift  the CGEvent tap: creation, callback, re-enable, logging
-│   └── Config.swift              pure config parsing — platform-independent, unit-tested
-├── Tests/ClickGuardTests/
-│   └── ConfigTests.swift         parser tests (DebounceEngineTests arrive in Phase 2)
-└── .github/workflows/ci.yml      macOS build+test (authoritative) & Linux logic tests
+├── Package.swift                     SPM manifest: core library + 2 executables + tests
+├── Sources/ClickGuardCore/
+│   ├── Config.swift                  CLI/config parsing (pure, unit-tested)
+│   ├── ButtonState.swift             per-button debounce state
+│   ├── DebounceEngine.swift          ALL decision logic (pure, unit-tested)
+│   ├── EventTapController.swift      the CGEvent tap: callback, re-enable, logging
+│   └── Accessibility.swift           AXIsProcessTrusted wrapper
+├── Sources/ClickGuard/main.swift     the CLI executable
+├── Sources/ClickGuardApp/
+│   ├── main.swift                    AppKit bootstrap (no Dock icon)
+│   ├── AppDelegate.swift             status item, menu, permission polling
+│   └── LoginItem.swift               LaunchAgent plist install/remove
+├── Support/Info.plist                bundle metadata (LSUIElement etc.)
+├── Scripts/make-app.sh               SwiftPM build → dist/ClickGuard.app
+└── .github/workflows/ci.yml          macOS build+test+bundle & Linux logic tests
 ```
 
-A note on the `#if os(macOS)` fences: all decision logic is kept
-platform-independent so it can be developed and unit-tested from non-Mac
-environments (including CI's Linux job and cloud dev sessions). Everything
-that touches macOS system APIs stays inside the fences and is compiled — and
-CI-verified — on macOS only.
+`#if os(macOS)` fences keep all decision logic platform-independent so it can
+be developed and unit-tested from non-Mac environments (CI's Linux job, cloud
+dev sessions); everything touching macOS system APIs is compiled — and
+CI-verified — on macOS.
 
-## Later candidates
+## Later candidates (deliberately not built — SPEC §5)
 
-*(none yet — non-goals live in SPEC.md §5)*
+- `SMAppService.mainApp` as a modern replacement for the LaunchAgent plist
+  (two API calls, shows up in System Settings → Login Items — but loses the
+  log-file redirection).
+- Button selection (left/right/other) in the menu-bar app; the CLI already
+  has `--buttons`.
+- An "observe mode" toggle in the menu for re-measuring without the CLI.
