@@ -1,0 +1,11 @@
+# SwiftPM
+.build/
+.swiftpm/
+
+# Xcode (Phase 4+)
+xcuserdata/
+DerivedData/
+*.xcodeproj
+
+# macOS
+.DS_Store
