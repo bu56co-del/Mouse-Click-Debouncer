@@ -1,21 +1,23 @@
 //  main.swift
 //  ClickGuard
 //
-//  Entry point. Phase 0 scope: parse the command line, check the
-//  Accessibility permission (prompting if needed), print the effective
-//  configuration, and exit. The event tap itself lands in Phase 1.
+//  Entry point. Phase 1 scope: parse the command line, check the
+//  Accessibility permission, start the OBSERVE-ONLY event tap (nothing is
+//  suppressed yet), log every mouse button event with its interval, and print
+//  a summary on Ctrl-C.
 
 import Foundation
 
 #if os(macOS)
 // ApplicationServices provides AXIsProcessTrustedWithOptions — the
-// Accessibility-permission check. CoreGraphics (the event tap) joins in
-// Phase 1; AppKit stays out until the Phase 4 menu-bar app.
+// Accessibility-permission check — and re-exports CoreGraphics, which the
+// event tap in EventTapController.swift builds on. AppKit stays out until
+// the Phase 4 menu-bar app.
 import ApplicationServices
 #endif
 
 /// Prints to stderr. `print()` goes to stdout; errors and instructions for
-/// the user belong on stderr so stdout stays clean for event logging later.
+/// the user belong on stderr so stdout stays clean for the event log.
 func printError(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }
@@ -46,25 +48,23 @@ func isAccessibilityTrusted() -> Bool {
 }
 #endif
 
-/// Phase 0 body: report configuration and permission state, then exit.
+/// Phase 1 body: verify permission, start the observe-only tap, run until
+/// Ctrl-C.
 func run(with config: Config) {
-    print("ClickGuard \(clickGuardVersion) — phase 0 (scaffold)")
+    print("ClickGuard \(clickGuardVersion) — phase 1 (observe only, NO suppression)")
     print("Configuration:")
-    print("  threshold : \(config.thresholdMs) ms")
+    print("  threshold : \(config.thresholdMs) ms (phase 1 only FLAGS gaps below this — nothing is blocked)")
     // Display in declaration order (left, right, other), not Set order,
     // which is unstable.
     let buttonList = DebouncedButton.allCases
         .filter { config.buttons.contains($0) }
         .map(\.rawValue)
         .joined(separator: ", ")
-    print("  buttons   : \(buttonList)")
-    print("  verbose   : \(config.verbose ? "on" : "off")")
+    print("  buttons   : \(buttonList) (phase 1 observes ALL buttons regardless — more data is better)")
+    print("  verbose   : \(config.verbose ? "on" : "off") (phase 1 logs every event regardless)")
 
     #if os(macOS)
-    if isAccessibilityTrusted() {
-        print("Accessibility permission: granted.")
-        print("Phase 0 ends here — the event tap arrives in Phase 1. Exiting.")
-    } else {
+    guard isAccessibilityTrusted() else {
         printError("""
 
             Accessibility permission: NOT granted.
@@ -81,10 +81,56 @@ func run(with config: Config) {
             """)
         exit(1)
     }
+    print("Accessibility permission: granted.")
+
+    let controller = EventTapController(config: config)
+    do {
+        try controller.start()
+    } catch {
+        printError("error: \(error)")
+        exit(1)
+    }
+
+    // Stop on Ctrl-C via a dispatch signal source so the summary can be
+    // printed first. A raw C signal handler must not call print() — most of
+    // the runtime is not async-signal-safe — so: suppress the default
+    // delivery and let the main queue handle it like a normal closure.
+    signal(SIGINT, SIG_IGN)
+    let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    sigint.setEventHandler {
+        controller.printSummary()
+        exit(0)
+    }
+    sigint.resume()
+
+    print("""
+
+        Observing mouse buttons — nothing is suppressed in this phase.
+        Click around normally for a minute or so. Include:
+          * a burst of ordinary single clicks (the chattering button!)
+          * a few deliberate double-clicks
+          * a few drags (drag-select some icons or text)
+        Then press Ctrl-C and paste the log back into the session.
+        """)
+
+    // Hand the main thread to the run loop: the tap callback and the Ctrl-C
+    // handler both fire here. withExtendedLifetime pins the controller and
+    // the signal source for the whole run — the tap holds only an UNRETAINED
+    // pointer to the controller (see start()), so the controller must
+    // provably outlive the run loop, and a deallocated signal source would
+    // cancel itself.
+    withExtendedLifetime((controller, sigint)) {
+        CFRunLoopRun()
+    }
+
+    // CFRunLoopRun() only returns if something explicitly stops the run
+    // loop, which nothing does in phase 1 — but if it ever happens, end
+    // gracefully rather than fall off main.
+    controller.printSummary()
     #else
-    print("Non-macOS platform: skipping the Accessibility check.")
-    print("(This build exists only to develop and test the pure logic;")
-    print(" the event tap is a macOS-only facility.)")
+    print("Non-macOS platform: the event tap is a macOS-only facility;")
+    print("nothing to observe here. (This build exists to develop and test")
+    print("the pure logic.)")
     #endif
 }
 

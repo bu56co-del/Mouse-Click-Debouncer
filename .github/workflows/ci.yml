@@ -37,17 +37,12 @@ jobs:
           swift run ClickGuard -- --version
           swift run ClickGuard -- --help
 
-      - name: Smoke-run main path (runner has no Accessibility grant)
-        # Without a TCC grant this should print the effective config and the
-        # permission instructions, then exit 1. Exit 0 would mean the runner
-        # is somehow trusted — also fine. Anything else (exit 2, crash) fails.
-        run: |
-          set +e
-          swift run ClickGuard -- --threshold 40 --buttons all --verbose
-          code=$?
-          set -e
-          echo "exit code: $code"
-          test "$code" -eq 0 -o "$code" -eq 1
+      # NOTE: since Phase 1 there is deliberately NO smoke-run of the main
+      # path here. GitHub's macOS runners are Accessibility-trusted, so
+      # ClickGuard would successfully create a live event tap and then sit in
+      # CFRunLoopRun() forever, hanging the job. The tap code is compiled by
+      # the build and its logic is unit-tested; the live tap is verified on a
+      # real Mac per the phase checklists.
 
       - name: Smoke-run rejects bad arguments
         run: |
