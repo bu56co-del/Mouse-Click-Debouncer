@@ -76,7 +76,7 @@ swift build && ./.build/debug/ClickGuard
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--threshold <ms>` | `50` | Up→down gap below which a down + its up are swallowed (1–1000) |
+| `--threshold <ms>` | `80` | Up→down gap below which a down + its up are swallowed (1–1000) |
 | `--buttons <list>` | `left` | Comma-separated: `left`, `right`, `other`, or `all` |
 | `--observe` | off | Observe-only: suppress nothing, log everything with intervals |
 | `-v`, `--verbose` | off | Also log events that pass through |
@@ -90,7 +90,7 @@ suppress mode, swallowed events are logged with their measured gap:
 
 ```
 [    7.112] left     UP        110.8 ms
-[    7.119] left     DOWN  SUPPRESSED chatter down (gap 7.4 ms < 50 ms)
+[    7.119] left     DOWN  SUPPRESSED chatter down (gap 7.4 ms < 80 ms)
 [    7.171] left     UP    SUPPRESSED matching up (keeps the down/up pair balanced)
 ```
 
@@ -130,6 +130,14 @@ Consequences:
 
 ## Design decisions
 
+- **Threshold default = 80 ms, from measured data (Phase 1, 2026-07-22):**
+  the failing mouse's bounces spanned **6.7–64.8 ms** (21 chatter events in
+  ~65 clicks — a third of them above the spec's provisional 50 ms), while its
+  genuine double-clicks never dipped below **155 ms**. 80 sits in the empty
+  band with margin on both sides. The chatter signature in the data: a
+  "click" held for only 13–29 ms followed by a re-down within ~65 ms — plus
+  one genuine double-bounce (two spurious cycles off one press), which the
+  measure-from-last-passed-up rule catches.
 - **Suppress the pair, never just the down (SPEC §3.3):** a suppressed
   chatter-down arms a flag that swallows its matching up too — apps must
   never see an unbalanced up-without-down. The reference point for the

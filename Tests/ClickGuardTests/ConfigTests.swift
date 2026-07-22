@@ -16,8 +16,10 @@ final class ConfigTests: XCTestCase {
     }
 
     func testDefaultValues() {
+        // 80 ms: tuned from the Phase 1 measurement of the actual mouse
+        // (bounces up to 64.8 ms, genuine double-clicks from 155 ms).
         let config = Config()
-        XCTAssertEqual(config.thresholdMs, 50)
+        XCTAssertEqual(config.thresholdMs, 80)
         XCTAssertEqual(config.buttons, [.left])
         XCTAssertFalse(config.verbose)
         XCTAssertFalse(config.observeOnly)

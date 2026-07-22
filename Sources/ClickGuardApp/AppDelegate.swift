@@ -35,12 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var counterMenuItem: NSMenuItem!
     private var loginMenuItem: NSMenuItem!
 
-    /// The persisted threshold. Falls back to 50 when unset or out of range
-    /// (UserDefaults returns 0 for missing integers).
+    /// The persisted threshold. Falls back to the measured-data default of
+    /// 80 when unset or out of range (UserDefaults returns 0 for missing
+    /// integers).
     private var savedThresholdMs: Int {
         get {
             let value = UserDefaults.standard.integer(forKey: thresholdDefaultsKey)
-            return Config.thresholdRange.contains(value) ? value : 50
+            return Config.thresholdRange.contains(value) ? value : 80
         }
         set { UserDefaults.standard.set(newValue, forKey: thresholdDefaultsKey) }
     }

@@ -33,8 +33,11 @@ public struct Config: Equatable {
     /// mouse-*up* on the same button is treated as switch chatter and
     /// suppressed — together with its matching mouse-up (spec §3.3).
     ///
-    /// The up→down gap is the discriminator: chatter is typically < 30 ms,
-    /// while genuine double-clicks land around 100–400 ms.
+    /// The up→down gap is the discriminator. Default 80 ms, picked from the
+    /// Phase 1 measurement of the actual failing mouse (2026-07-22 session):
+    /// its bounces spanned 6.7–64.8 ms — a third of them ABOVE the spec's
+    /// provisional 50 — while its genuine double-clicks never went below
+    /// 155 ms. 80 sits in the empty band with margin on both sides.
     public var thresholdMs: Int
 
     /// The buttons the debouncer acts on. Defaults to `.left` only — that is
@@ -50,7 +53,7 @@ public struct Config: Equatable {
     public var observeOnly: Bool
 
     public init(
-        thresholdMs: Int = 50,
+        thresholdMs: Int = 80,
         buttons: Set<DebouncedButton> = [.left],
         verbose: Bool = false,
         observeOnly: Bool = false
@@ -183,9 +186,9 @@ extension Config {
           --threshold <ms>  Treat a mouse-down arriving within <ms> milliseconds of the
                             previous mouse-up on the same button as chatter, and suppress
                             it together with its matching mouse-up.
-                            Default: 50. Accepted: 1-1000.
-                            (Chatter is typically < 30 ms; genuine double-clicks are
-                            ~100-400 ms, so 50 leaves margin on both sides.)
+                            Default: 80. Accepted: 1-1000.
+                            (Measured on the failing mouse: bounces 6.7-64.8 ms,
+                            genuine double-clicks >= 155 ms — 80 splits the gap.)
           --buttons <list>  Comma-separated buttons to debounce: left, right, other, or
                             all. "other" covers middle/side/extra buttons.
                             Default: left.
