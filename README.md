@@ -45,8 +45,11 @@ A mouse icon appears in the menu bar:
 
 - **Enabled** — master switch. Off = the tap is disabled, every event passes
   untouched (chatter comes back). On = suppression resumes.
-- **Threshold** — 20–100 ms presets, applied live and remembered
-  (UserDefaults) across launches.
+- **Threshold** — presets 20–120 ms plus **Custom…** (any value 1–1000 ms via
+  a small dialog), applied live and remembered (UserDefaults) across
+  launches. Data note for this mouse: chatter tops out ~65 ms and the fastest
+  genuine double-click measured ~156 ms — thresholds of 150+ will start
+  eating real double-clicks.
 - **Suppressed this session: N** — the chatter-pair counter.
 - **Start at Login** — writes/removes
   `~/Library/LaunchAgents/local.clickguard.plist` (see Phase 5 notes below).

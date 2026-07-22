@@ -18,10 +18,10 @@ import ClickGuardCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
-    /// Threshold choices offered in the menu. 50 is the spec default;
-    /// 20–100 spans "tight" to "roomy" without ever reaching genuine
-    /// double-click territory (~100–400 ms gaps).
-    private let thresholdChoicesMs = [20, 30, 40, 50, 65, 80, 100]
+    /// Threshold choices offered in the menu; anything else goes through
+    /// "Custom…". 120 is the highest preset because this mouse's fastest
+    /// GENUINE double-click measured ~156 ms — presets stay clear of it.
+    private let thresholdChoicesMs = [20, 30, 40, 50, 65, 80, 100, 120]
     private let thresholdDefaultsKey = "thresholdMs"
 
     private var statusItem: NSStatusItem?
@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusLineItem: NSMenuItem!
     private var enabledMenuItem: NSMenuItem!
     private var thresholdMenuItem: NSMenuItem!
+    private var customThresholdMenuItem: NSMenuItem!
     private var counterMenuItem: NSMenuItem!
     private var loginMenuItem: NSMenuItem!
 
@@ -114,6 +115,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             choice.representedObject = ms
             thresholdSubmenu.addItem(choice)
         }
+        thresholdSubmenu.addItem(.separator())
+        customThresholdMenuItem = NSMenuItem(
+            title: "Custom…",
+            action: #selector(promptForCustomThreshold), keyEquivalent: ""
+        )
+        customThresholdMenuItem.target = self
+        thresholdSubmenu.addItem(customThresholdMenuItem)
         thresholdMenuItem.submenu = thresholdSubmenu
         menu.addItem(thresholdMenuItem)
 
@@ -167,6 +175,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in thresholdMenuItem.submenu?.items ?? [] {
             item.state = ((item.representedObject as? Int) == currentThreshold) ? .on : .off
         }
+        // A non-preset value lights up (and names) the Custom row instead.
+        let isPreset = thresholdChoicesMs.contains(currentThreshold)
+        customThresholdMenuItem.state = isPreset ? .off : .on
+        customThresholdMenuItem.title = isPreset ? "Custom…" : "Custom: \(currentThreshold) ms…"
 
         loginMenuItem.state = LoginItem.isInstalled ? .on : .off
     }
@@ -180,6 +192,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func selectThreshold(_ sender: NSMenuItem) {
         guard let ms = sender.representedObject as? Int else { return }
+        savedThresholdMs = ms
+        controller?.setThreshold(ms: ms)
+    }
+
+    /// "Custom…" in the Threshold submenu: one dialog, one number field —
+    /// deliberately not a preferences window (SPEC §5 non-goal).
+    @objc private func promptForCustomThreshold() {
+        let alert = NSAlert()
+        alert.messageText = "Custom threshold"
+        alert.informativeText = """
+            Whole milliseconds, \(Config.thresholdRange.lowerBound)–\(Config.thresholdRange.upperBound). \
+            A mouse-down following a mouse-up on the same button faster than \
+            this is swallowed as chatter.
+
+            From this mouse's measurements: chatter runs up to ~65 ms, and the \
+            fastest GENUINE double-click was ~156 ms — values of 150 or more \
+            will start eating real double-clicks.
+            """
+        alert.addButton(withTitle: "Set")
+        alert.addButton(withTitle: "Cancel")
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.stringValue = String(controller?.thresholdMs ?? savedThresholdMs)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let raw = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let ms = Int(raw), Config.thresholdRange.contains(ms) else {
+            let invalid = NSAlert()
+            invalid.messageText = "Not a usable threshold"
+            invalid.informativeText = "Enter a whole number of milliseconds between "
+                + "\(Config.thresholdRange.lowerBound) and \(Config.thresholdRange.upperBound)."
+            invalid.runModal()
+            return
+        }
         savedThresholdMs = ms
         controller?.setThreshold(ms: ms)
     }
