@@ -2,9 +2,16 @@
 //
 // ClickGuard — a macOS mouse-click debouncer.
 //
-// Phases 0–3 build as a plain SwiftPM executable so we can iterate fast with
-// `swift run` from a terminal. Phase 4 wraps this in an Xcode app target for
-// the menu-bar UI.
+// Layout since Phase 4:
+//   ClickGuardCore  — library with everything shared: config parsing, the
+//                     pure DebounceEngine, and the CGEvent tap controller.
+//   ClickGuard      — the command-line tool (phases 0–3; still the best way
+//                     to observe/measure and to test in a terminal).
+//   ClickGuardApp   — the menu-bar app (phase 4+), assembled into a proper
+//                     .app bundle by Scripts/make-app.sh.
+//
+// The split exists because two executables cannot share code that lives in
+// an executable target; a library target is the SwiftPM way.
 
 import PackageDescription
 
@@ -16,16 +23,18 @@ let package = Package(
         .macOS(.v13)
     ],
     targets: [
+        .target(
+            name: "ClickGuardCore",
+            path: "Sources/ClickGuardCore"
+        ),
         .executableTarget(
             name: "ClickGuard",
+            dependencies: ["ClickGuardCore"],
             path: "Sources/ClickGuard"
         ),
-        // SwiftPM (5.5+) lets test targets depend directly on executable
-        // targets, so the pure-logic parts (Config now, DebounceEngine in
-        // Phase 2) are unit-testable without a separate library target.
         .testTarget(
             name: "ClickGuardTests",
-            dependencies: ["ClickGuard"],
+            dependencies: ["ClickGuardCore"],
             path: "Tests/ClickGuardTests"
         ),
     ]

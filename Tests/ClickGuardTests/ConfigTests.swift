@@ -5,7 +5,7 @@
 //  DebounceEngine behaviour — arrive together with the engine in Phase 2.
 
 import XCTest
-@testable import ClickGuard
+@testable import ClickGuardCore
 
 final class ConfigTests: XCTestCase {
 
@@ -20,6 +20,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(config.thresholdMs, 50)
         XCTAssertEqual(config.buttons, [.left])
         XCTAssertFalse(config.verbose)
+        XCTAssertFalse(config.observeOnly)
     }
 
     func testThresholdNanosConversion() {
@@ -110,10 +111,21 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(try Config.parse(arguments: ["-v"]), .run(Config(verbose: true)))
     }
 
+    func testObserveFlag() throws {
+        XCTAssertEqual(
+            try Config.parse(arguments: ["--observe"]),
+            .run(Config(observeOnly: true))
+        )
+    }
+
     func testCombinedArguments() throws {
         XCTAssertEqual(
             try Config.parse(arguments: ["--threshold", "35", "--buttons", "left,right", "-v"]),
             .run(Config(thresholdMs: 35, buttons: [.left, .right], verbose: true))
+        )
+        XCTAssertEqual(
+            try Config.parse(arguments: ["--observe", "--threshold", "40"]),
+            .run(Config(thresholdMs: 40, observeOnly: true))
         )
     }
 
