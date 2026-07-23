@@ -1,11 +1,14 @@
-# Release pipeline. Two ways to cut a release:
-#   * push a tag like v0.6.0  — the classic path, or
-#   * run this workflow manually (workflow_dispatch, Actions tab) on main —
-#     it derives the version from Config.swift and creates the tag itself
-#     via `gh release create --target` (useful when the pusher's environment
-#     cannot push tags).
-# Either way: tests run, ClickGuard.app is built on a real macOS runner, and
-# a GitHub Release is published with the zipped app attached.
+# Release pipeline. Three ways to cut a release:
+#   * push a tag like v0.6.0 — the classic path;
+#   * run this workflow manually (workflow_dispatch, Actions tab) on main;
+#   * create a branch named "release-trigger" from main (for automation that
+#     can create branches but neither push tags nor call the dispatch API —
+#     e.g. restricted CI/bot environments). The workflow deletes the trigger
+#     branch when done.
+# In the non-tag paths the version comes from Config.swift and
+# `gh release create --target` creates the tag server-side. Every path runs
+# the tests, builds ClickGuard.app on a real macOS runner, and publishes a
+# GitHub Release with the zipped app attached.
 #
 # Note for downloaders (also in the release notes): macOS quarantines
 # downloaded unsigned apps — right-click → Open the first time — and the
@@ -16,6 +19,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    branches: ["release-trigger"]
   workflow_dispatch:
 
 permissions:
@@ -95,8 +99,8 @@ jobs:
           EOF
           TAG="${{ steps.version.outputs.tag }}"
           if [ "${{ steps.version.outputs.create_tag }}" = "true" ]; then
-            # Manual dispatch: no tag exists yet — gh creates it at the
-            # commit this workflow ran against.
+            # Dispatch / trigger-branch path: no tag exists yet — gh creates
+            # it at the commit this workflow ran against.
             gh release create "$TAG" "${{ steps.package.outputs.zip }}" \
               --target "$GITHUB_SHA" \
               --title "ClickGuard $TAG" \
@@ -106,3 +110,10 @@ jobs:
               --title "ClickGuard $TAG" \
               --notes-file notes.md
           fi
+
+      - name: Clean up trigger branch
+        if: github.ref == 'refs/heads/release-trigger'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/release-trigger" || true
