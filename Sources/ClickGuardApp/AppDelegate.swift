@@ -56,15 +56,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// If ClickGuard is already running (say, the login-item copy plus a
-    /// manually launched one), the newcomer bows out. Two live taps would be
-    /// harmless but confusing — and two menu-bar icons certainly are.
+    /// manually launched one), exactly one instance must survive. The rule
+    /// is asymmetric on purpose: an instance quits only when an OLDER
+    /// instance exists (launch date, then pid as the tiebreak). A symmetric
+    /// "quit if anyone else exists" could kill BOTH copies when two start
+    /// simultaneously at login and each sees the other.
     private func terminateIfDuplicate() {
         guard let bundleID = Bundle.main.bundleIdentifier else {
             return // bare binary during development — no bundle, no check
         }
-        if NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).count > 1 {
-            print("Another ClickGuard instance is already running — quitting this one.")
-            NSApp.terminate(nil)
+        let me = NSRunningApplication.current
+        let myDate = me.launchDate ?? .distantPast
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .filter { $0.processIdentifier != me.processIdentifier }
+        for other in others {
+            let otherDate = other.launchDate ?? .distantPast
+            if otherDate < myDate
+                || (otherDate == myDate && other.processIdentifier < me.processIdentifier) {
+                print("An older ClickGuard instance is already running — quitting this one.")
+                NSApp.terminate(nil)
+            }
         }
     }
 
@@ -165,11 +176,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             enabledMenuItem.state = controller.isEnabled ? .on : .off
             counterMenuItem.title = "Suppressed this session: \(controller.suppressedPairCount)"
         } else {
-            statusLineItem.title =
-                "ClickGuard \(clickGuardVersion) — waiting for Accessibility permission…"
+            // No tap yet. Tell the truth about WHY: permission missing, or
+            // permission looks granted but tap creation failed (typically a
+            // stale TCC grant after a rebuild) — the retry loop covers both.
+            let trusted = isAccessibilityTrusted(promptIfNeeded: false)
+            statusLineItem.title = trusted
+                ? "ClickGuard \(clickGuardVersion) — tap not running (stale grant?), retrying…"
+                : "ClickGuard \(clickGuardVersion) — waiting for Accessibility permission…"
             enabledMenuItem.state = .off
             counterMenuItem.title = "Suppressed this session: 0"
         }
+        // The toggle is a real control only once the tap exists.
+        enabledMenuItem.isEnabled = (controller != nil)
 
         let currentThreshold = controller?.thresholdMs ?? savedThresholdMs
         for item in thresholdMenuItem.submenu?.items ?? [] {
@@ -251,35 +269,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Permission & tap startup
 
-    /// Starts the tap right away when trusted; otherwise prompts once and
-    /// then quietly polls until the user grants access in System Settings —
-    /// no relaunch needed, the tap starts the moment trust appears.
+    /// True once the start-failure alert has been shown this run — the retry
+    /// loop must not spawn a modal every two seconds.
+    private var startFailureAlertShown = false
+
+    /// Prompts for Accessibility if needed, tries to start the tap, and
+    /// keeps a 2-second retry loop alive until the tap is actually running.
+    /// The loop covers BOTH "permission not granted yet" and "permission
+    /// looks granted but tap creation failed" (typically a stale TCC grant
+    /// after a rebuild): fix either in System Settings and the tap starts
+    /// moments later — no relaunch, ever.
     private func startTapWhenPermitted() {
-        if isAccessibilityTrusted() { // shows the system prompt if needed
-            startTap()
-            return
+        if !isAccessibilityTrusted() { // shows the system prompt if needed
+            showPermissionAlert()
         }
-        showPermissionAlert()
-        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            guard let self, isAccessibilityTrusted(promptIfNeeded: false) else { return }
-            self.permissionTimer?.invalidate()
-            self.permissionTimer = nil
-            self.startTap()
+        attemptTapStart()
+        ensureRetryTimer()
+    }
+
+    /// One attempt: a no-op unless permission currently reads granted and no
+    /// tap is running yet. Success kills the retry timer; failure leaves it
+    /// ticking.
+    private func attemptTapStart() {
+        guard controller == nil, isAccessibilityTrusted(promptIfNeeded: false) else { return }
+        let config = Config(thresholdMs: savedThresholdMs)
+        let candidate = EventTapController(config: config)
+        do {
+            try candidate.start()
+            controller = candidate
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+            print("ClickGuard menu-bar app: tap running at \(config.thresholdMs) ms.")
+        } catch {
+            if !startFailureAlertShown {
+                startFailureAlertShown = true
+                let alert = NSAlert()
+                alert.messageText = "ClickGuard could not start its event tap"
+                alert.informativeText = "\(error)\n\nClickGuard keeps retrying in the "
+                    + "background and starts the moment the permission is fixed."
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
         }
     }
 
-    private func startTap() {
-        let config = Config(thresholdMs: savedThresholdMs)
-        let controller = EventTapController(config: config)
-        do {
-            try controller.start()
-            self.controller = controller
-            print("ClickGuard menu-bar app: tap running at \(config.thresholdMs) ms.")
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = "ClickGuard could not start its event tap"
-            alert.informativeText = "\(error)"
-            alert.runModal()
+    private func ensureRetryTimer() {
+        guard controller == nil, permissionTimer == nil else { return }
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.attemptTapStart()
         }
     }
 

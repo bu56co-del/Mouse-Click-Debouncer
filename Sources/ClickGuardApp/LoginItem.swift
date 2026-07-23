@@ -45,6 +45,14 @@ enum LoginItem {
     }
 
     static func install() throws {
+        // Refuse from a bare `swift run` binary: the plist would point into
+        // .build/, which breaks at the next `swift package clean` (and a
+        // debug binary has its own TCC identity, so login would greet the
+        // user with a permission alert). Start at Login is a bundled-app
+        // feature.
+        guard Bundle.main.bundleIdentifier != nil else {
+            throw LoginItemError.notBundled
+        }
         // The path of THIS running executable — inside ClickGuard.app when
         // properly installed. Moving the app afterwards orphans the plist;
         // toggling Start at Login off and on from the new location fixes it.
@@ -66,6 +74,12 @@ enum LoginItem {
             at: plistURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        // ~/Library/Logs exists on effectively every account, but launchd
+        // won't create it — make the log destination a certainty.
+        try FileManager.default.createDirectory(
+            at: logURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
         try data.write(to: plistURL)
         print("Login item installed: \(plistURL.path) → \(executable)")
     }
@@ -78,8 +92,18 @@ enum LoginItem {
 
 enum LoginItemError: Error, CustomStringConvertible {
     case noExecutablePath
+    case notBundled
+
     var description: String {
-        "Could not determine the app's executable path (is this a proper .app bundle?)"
+        switch self {
+        case .noExecutablePath:
+            return "Could not determine the app's executable path."
+        case .notBundled:
+            return "Start at Login needs the installed ClickGuard.app "
+                + "(build it with Scripts/make-app.sh and move it to "
+                + "/Applications) — a bare development binary would break "
+                + "at the next login."
+        }
     }
 }
 

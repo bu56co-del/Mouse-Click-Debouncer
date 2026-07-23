@@ -54,11 +54,17 @@ jobs:
           test "$code" -eq 2
 
       - name: Build ClickGuard.app bundle
+        # Assert VALUES, not just key presence — PlistBuddy Print exits 0 for
+        # any existing key, which would let a wrong LSUIElement or a stale
+        # version slide through green.
         run: |
           ./Scripts/make-app.sh
           codesign --verify --strict dist/ClickGuard.app
-          /usr/libexec/PlistBuddy -c 'Print :LSUIElement' dist/ClickGuard.app/Contents/Info.plist
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/ClickGuard.app/Contents/Info.plist
+          PLIST=dist/ClickGuard.app/Contents/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$PLIST")" = "true"
+          V=$(sed -n 's/^public let clickGuardVersion = "\([^"]*\)".*$/\1/p' Sources/ClickGuardCore/Config.swift)
+          test -n "$V"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" = "$V"
           test -x dist/ClickGuard.app/Contents/MacOS/ClickGuard
 
   linux:

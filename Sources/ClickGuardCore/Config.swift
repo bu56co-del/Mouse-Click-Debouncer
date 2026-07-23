@@ -11,7 +11,7 @@
 import Foundation
 
 /// The current ClickGuard version, printed by `--version` and at startup.
-public let clickGuardVersion = "0.5.1"
+public let clickGuardVersion = "0.5.2"
 
 /// Which mouse buttons ClickGuard debounces.
 ///

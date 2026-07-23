@@ -11,8 +11,14 @@ cd "$(dirname "$0")/.."
 echo "Building ClickGuardApp (release)…"
 swift build -c release --product ClickGuardApp
 
-# Version from the single source of truth in Config.swift.
-VERSION=$(sed -n 's/^public let clickGuardVersion = "\(.*\)"$/\1/p' Sources/ClickGuardCore/Config.swift)
+# Version from the single source of truth in Config.swift. Tolerates
+# trailing comments/whitespace; refuses to build a bundle with an unknown
+# version (a silent skip here would ship a stale Info.plist version).
+VERSION=$(sed -n 's/^public let clickGuardVersion = "\([^"]*\)".*$/\1/p' Sources/ClickGuardCore/Config.swift)
+if [ -z "$VERSION" ]; then
+    echo "ERROR: could not extract clickGuardVersion from Sources/ClickGuardCore/Config.swift" >&2
+    exit 1
+fi
 
 APP="dist/ClickGuard.app"
 rm -rf "$APP"
@@ -23,10 +29,8 @@ cp .build/release/ClickGuardApp "$APP/Contents/MacOS/ClickGuard"
 cp Support/Info.plist "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-if [ -n "$VERSION" ]; then
-    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
-fi
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
 
 # Ad-hoc signature ("Sign to Run Locally") — all a personal tool needs.
 codesign --force --sign - "$APP"
