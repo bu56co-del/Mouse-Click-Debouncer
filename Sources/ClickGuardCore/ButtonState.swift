@@ -12,13 +12,20 @@ struct ButtonState {
     /// chatter detection is the last up an application actually saw.
     var lastUpNanos: UInt64?
 
-    /// True while the next mouse-up on this button belongs to a suppressed
-    /// mouse-down and must be swallowed too, keeping down/up pairs balanced
-    /// as applications see them (spec §3.3 — the single most important rule).
-    var suppressNextUp: Bool
+    /// When non-nil: a chatter mouse-down was suppressed at this timestamp,
+    /// and its matching mouse-up must be swallowed too — IF it arrives
+    /// within the pairing window (the threshold), which every genuine bounce
+    /// cycle does. An up arriving LATER means the suppressed down was
+    /// actually a held press (a bounce on press followed by a hold/drag):
+    /// that up is the user's real release and must pass.
+    ///
+    /// (This time-bound is a deliberate refinement of SPEC §3.3's
+    /// unconditional flag — see the DebounceEngine header for the measured
+    /// failure case that motivated it.)
+    var suppressUpArmedAtNanos: UInt64?
 
-    init(lastUpNanos: UInt64? = nil, suppressNextUp: Bool = false) {
+    init(lastUpNanos: UInt64? = nil, suppressUpArmedAtNanos: UInt64? = nil) {
         self.lastUpNanos = lastUpNanos
-        self.suppressNextUp = suppressNextUp
+        self.suppressUpArmedAtNanos = suppressUpArmedAtNanos
     }
 }

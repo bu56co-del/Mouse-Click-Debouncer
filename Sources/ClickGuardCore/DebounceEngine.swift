@@ -28,6 +28,18 @@
 //  is caught; a pathological bounce train longer than the threshold could
 //  leak its tail. Single-bounce chatter — the common failure mode — is fully
 //  covered. If observation data ever shows longer trains, raise --threshold.
+//
+//  One deliberate refinement over SPEC §3.3's literal algorithm: the
+//  suppress-the-matching-up flag is TIME-BOUNDED. The spec's unconditioned
+//  flag assumes the suppressed down's partner up follows within the bounce
+//  cycle (it does, for release-side chatter). But the Phase 1 measurement
+//  showed PRESS-side bounces too: a bounce at the start of a press that the
+//  user then holds (e.g. a suppressed down whose up came 449–1441 ms later).
+//  Under the literal rule that late up — the user's REAL release — would be
+//  swallowed, leaving apps with a dead drag and the engine with a stale
+//  reference up. So: an up arriving more than `threshold` after the
+//  suppressed down is treated as a real release and passes (a stray up is
+//  harmless to apps; a swallowed real release is not).
 
 /// The engine's verdict for one event.
 public enum DebounceDecision: Equatable {
@@ -112,18 +124,26 @@ public struct DebounceEngine {
             if let lastUp = states[button].lastUpNanos,
                now >= lastUp,
                now - lastUp < thresholdNanos {
-                states[button].suppressNextUp = true
+                states[button].suppressUpArmedAtNanos = now
                 suppressedPairCount += 1
                 return .suppress(.chatterDown(gapNanos: now - lastUp))
             }
-            // A real press. Clear any stale flag (can only be set if an up
-            // went missing entirely, but never leave a trap armed).
-            states[button].suppressNextUp = false
+            // A real press. Clear any stale trap (can only be set if an up
+            // went missing entirely, but never leave one armed).
+            states[button].suppressUpArmedAtNanos = nil
             return .pass
         } else {
-            if states[button].suppressNextUp {
-                states[button].suppressNextUp = false
-                return .suppress(.pairedUp)
+            if let armedAt = states[button].suppressUpArmedAtNanos {
+                states[button].suppressUpArmedAtNanos = nil
+                if now >= armedAt, now - armedAt <= thresholdNanos {
+                    // The bounce cycle completing — swallow it (§3.3: the
+                    // pair, never just the down).
+                    return .suppress(.pairedUp)
+                }
+                // The up arrived far too late to be the bounce's own cycle:
+                // the suppressed down was a held press (press-side bounce,
+                // then a hold/drag). This is the user's REAL release — fall
+                // through and pass it, making it the new reference up.
             }
             states[button].lastUpNanos = now
             return .pass

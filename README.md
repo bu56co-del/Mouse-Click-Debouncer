@@ -15,7 +15,7 @@ the physical mouse checks are pending joint verification.
 
 - [x] **Phase 0 — Scaffold**: SPM executable, config parsing, Accessibility check
 - [x] **Phase 1 — Observe only**: interval logging (lives on as `--observe`)
-- [x] **Phase 2 — DebounceEngine**: pure pair-suppression logic, 36 unit tests
+- [x] **Phase 2 — DebounceEngine**: pure pair-suppression logic; 44 unit tests
 - [x] **Phase 3 — Live suppression**: engine wired to the tap, robustness
 - [x] **Phase 4 — Menu-bar app**: toggle, threshold, counter, Quit
 - [x] **Phase 5 — Start at login**: LaunchAgent install/remove from the menu
@@ -67,7 +67,7 @@ launchd runs redirect the suppression log to `~/Library/Logs/ClickGuard.log`
 
 ```sh
 swift build            # compile
-swift test             # 36 unit tests, no mouse needed
+swift test             # 44 unit tests, no mouse needed
 
 # Live debouncing in the terminal (Ctrl-C stops and prints a summary):
 swift build && ./.build/debug/ClickGuard
@@ -147,15 +147,29 @@ Consequences:
   up→down gap is the last up that *passed*; suppressed ups don't move it, so
   multi-bounce bursts within the threshold of the real up are all caught.
   Boundary semantics: gap `< threshold` suppresses, gap `== threshold`
-  passes.
+  passes. The swallow-the-up trap is **time-bounded** (audit refinement of
+  the spec's unconditional flag): an up arriving more than `threshold` after
+  its suppressed down is a *real release* — the Phase 1 data showed
+  press-side bounces held for 449–1441 ms, and swallowing those releases
+  would have killed drags and left stale state.
 - **Pure engine (SPEC §2):** `DebounceEngine` sees `(button, isDown,
   timestampNanos)` and returns pass/suppress — no CoreGraphics types, no
-  clock, no I/O. That is what makes the 36-test suite possible without a
+  clock, no I/O. That is what makes the 44-test suite possible without a
   mouse.
-- **Timing source (SPEC §3.4):** `DispatchTime.now().uptimeNanoseconds` —
-  monotonic, genuinely nanoseconds on every Mac. `CGEvent.timestamp` is mach
-  absolute time, whose tick is *not* 1 ns on Apple Silicon; using it naively
-  gives silently wrong intervals on exactly the machines this tool targets.
+- **Timing source (SPEC §3.4, revised in the audit):** the kernel's
+  per-event `CGEvent.timestamp`, converted from mach absolute time to
+  nanoseconds via `mach_timebase_info` (raw mach ticks are *not*
+  nanoseconds on Apple Silicon — the classic trap). Kernel stamps are
+  immune to callback-drain delays: stamping events at callback-run time
+  (the pre-audit approach) would let any main-thread stall collapse a
+  genuine up→down pair into apparent chatter. Synthetic events without a
+  timestamp fall back to `DispatchTime` on the same uptime epoch.
+- **Click-chain repair (audit finding):** macOS numbers click sequences
+  (`clickCount`) *before* taps run, so deleting a bounce can't renumber the
+  events after it — a genuine double-click following a suppressed bounce
+  would reach apps as clicks 3 and 4 (paragraph-select, dead double-click
+  handlers). `ClickChainRepairer` rewrites the click state of passed events
+  to the numbering a healthy mouse would have produced.
 - **Tap details (SPEC §3.1/§3.5):** `.cgSessionEventTap` at
   `.headInsertEventTap` with `.defaultTap` (a `.listenOnly` tap could never
   suppress). Only the six button events are tapped — no mouse-moves, no
@@ -174,6 +188,15 @@ Consequences:
   tap mask excludes.
 
 ## Known limitations (by design — see SPEC.md §8)
+
+- **A drag that starts on a bounced press loses its beginning.** When the
+  switch bounces at the *start* of a press and you keep holding (a pattern in
+  the measured data), apps saw the micro-click and never the re-down, so the
+  drag itself doesn't register — ClickGuard now passes your real release
+  (keeping state clean) but cannot resurrect the drag without delaying and
+  re-posting events. Instant-decision debouncing can't fix this case;
+  a repeatedly dropped drag is the switch telling you it's time for surgery
+  or a new mouse.
 
 - **Games / raw-HID apps:** event taps sit in the window-server event stream;
   software reading raw HID input bypasses them. Chatter may still appear there.

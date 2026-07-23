@@ -201,6 +201,51 @@ final class DebounceEngineTests: XCTestCase {
         XCTAssertEqual(engine.suppressedPairCount, 2)
     }
 
+    func testLateUpAfterSuppressedDownPassesAsRealRelease() {
+        // Press-side bounce followed by a HOLD (seen in the Phase 1 data:
+        // suppressed downs whose ups came 449-1441 ms later): the up
+        // arriving far beyond the pairing window is the user's real release.
+        // It must pass — and become the new reference up.
+        var engine = makeEngine()
+        XCTAssertEqual(engine.decide(button: 0, isDown: true, timestampNanos: ms(1000)), .pass)
+        XCTAssertEqual(engine.decide(button: 0, isDown: false, timestampNanos: ms(1005)), .pass)
+        // Bounce re-down 7 ms after the micro-up: suppressed, trap armed.
+        XCTAssertEqual(
+            engine.decide(button: 0, isDown: true, timestampNanos: ms(1012)),
+            .suppress(.chatterDown(gapNanos: ms(7)))
+        )
+        // The user holds/drags; the release comes 1.5 s later — way past the
+        // 50 ms pairing window. It passes.
+        XCTAssertEqual(engine.decide(button: 0, isDown: false, timestampNanos: ms(2512)), .pass)
+        // …and it IS the new reference: a bounce 20 ms after it is caught.
+        XCTAssertEqual(
+            engine.decide(button: 0, isDown: true, timestampNanos: ms(2532)),
+            .suppress(.chatterDown(gapNanos: ms(20)))
+        )
+    }
+
+    func testUpExactlyAtPairWindowBoundaryIsSuppressed() {
+        // The pairing window is inclusive: an up exactly `threshold` after
+        // the suppressed down still counts as the bounce's own cycle.
+        var engine = makeEngine()
+        XCTAssertEqual(engine.decide(button: 0, isDown: true, timestampNanos: ms(1000)), .pass)
+        XCTAssertEqual(engine.decide(button: 0, isDown: false, timestampNanos: ms(1100)), .pass)
+        XCTAssertEqual(
+            engine.decide(button: 0, isDown: true, timestampNanos: ms(1110)),
+            .suppress(.chatterDown(gapNanos: ms(10)))
+        )
+        XCTAssertEqual(
+            engine.decide(button: 0, isDown: false, timestampNanos: ms(1110) + threshold),
+            .suppress(.pairedUp)
+        )
+        // One nanosecond later would have passed:
+        XCTAssertEqual(
+            engine.decide(button: 0, isDown: true, timestampNanos: ms(1500)),
+            .pass,
+            "sanity: engine still working after the boundary case"
+        )
+    }
+
     func testSuppressedUpDoesNotBecomeTheReferenceUp() {
         var engine = makeEngine()
         XCTAssertEqual(engine.decide(button: 0, isDown: true, timestampNanos: ms(1000)), .pass)

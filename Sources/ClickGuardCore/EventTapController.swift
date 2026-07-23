@@ -81,6 +81,11 @@ public final class EventTapController {
     /// pass/suppress out.
     private var engine: DebounceEngine
 
+    /// Repairs the system click-sequence numbering after suppressions —
+    /// deleting a bounce cannot renumber the clickCount macOS already
+    /// assigned to the events that follow it (see ClickChainRepairer.swift).
+    private var chainRepairer = ClickChainRepairer()
+
     /// Monotonic session start, for the elapsed-seconds column of the log.
     private let startNanos = DispatchTime.now().uptimeNanoseconds
 
@@ -241,12 +246,21 @@ public final class EventTapController {
             return Unmanaged.passUnretained(event)
         }
 
-        // Timing (SPEC §3.4): DispatchTime.now().uptimeNanoseconds is
-        // monotonic and in genuine nanoseconds on every Mac. We deliberately
-        // do NOT use CGEvent.timestamp: that is mach absolute time, whose tick
-        // is not 1 ns on Apple Silicon, and treating it as nanoseconds gives
-        // silently wrong intervals exactly on the machine this tool targets.
-        let now = DispatchTime.now().uptimeNanoseconds
+        // Timing (SPEC §3.4): use the KERNEL's per-event timestamp —
+        // CGEvent.timestamp is mach absolute time stamped when the event was
+        // generated, converted to nanoseconds via mach_timebase_info (the
+        // spec's sanctioned path; raw mach ticks are NOT nanoseconds on
+        // Apple Silicon). Why not "now" at callback time: if the main thread
+        // ever stalls across an up→down pair, the queued events would drain
+        // back-to-back and a genuine double-click would measure as a
+        // near-zero gap — apparent chatter. Kernel stamps are immune to
+        // drain delays. Synthetic events posted without a timestamp (zero)
+        // fall back to the current uptime clock; both share the same mach
+        // uptime epoch, so all arithmetic stays in one domain.
+        let machTimestamp = event.timestamp
+        let now = machTimestamp != 0
+            ? MachTime.nanos(fromMachAbsolute: machTimestamp)
+            : DispatchTime.now().uptimeNanoseconds
 
         // Observation/statistics bookkeeping (both modes): the gap since the
         // previous event on this button, which for a DOWN is the up→down
@@ -261,7 +275,23 @@ public final class EventTapController {
         }
 
         // Suppress mode: ask the pure engine (SPEC §3.3).
-        switch engine.decide(button: button, isDown: isDown, timestampNanos: now) {
+        let decision = engine.decide(button: button, isDown: isDown, timestampNanos: now)
+
+        // Repair the click chain BEFORE delivery: macOS numbered this event's
+        // clickCount upstream, counting any bounce we suppressed, so passed
+        // events after a suppression must be renumbered to what a healthy
+        // mouse would have produced (word-select stays word-select).
+        let clickState = event.getIntegerValueField(.mouseEventClickState)
+        if let corrected = chainRepairer.correctedClickState(
+            button: button,
+            isDown: isDown,
+            clickState: clickState,
+            suppressed: decision != .pass
+        ) {
+            event.setIntegerValueField(.mouseEventClickState, value: corrected)
+        }
+
+        switch decision {
         case .pass:
             if config.verbose {
                 logPassed(button: button, isDown: isDown, gapNanos: gapNanos)
