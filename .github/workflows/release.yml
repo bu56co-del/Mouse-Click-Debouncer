@@ -1,0 +1,83 @@
+# Release pipeline: pushing a tag like v0.6.0 runs the tests, builds
+# ClickGuard.app on a real macOS runner, and publishes a GitHub Release with
+# the zipped app attached.
+#
+# Note for downloaders (also in the release notes): macOS quarantines
+# downloaded unsigned apps — right-click → Open the first time — and the
+# recommended path remains building from source with Scripts/make-app.sh.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Test, build, publish
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches clickGuardVersion
+        run: |
+          V=$(sed -n 's/^public let clickGuardVersion = "\([^"]*\)".*$/\1/p' Sources/ClickGuardCore/Config.swift)
+          test -n "$V"
+          test "v$V" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != source version v$V" >&2; exit 1; }
+
+      - name: Unit tests
+        run: swift test
+
+      - name: Build app bundle
+        run: ./Scripts/make-app.sh
+
+      - name: Package
+        id: package
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ditto -c -k --keepParent dist/ClickGuard.app "ClickGuard-$VERSION.zip"
+          echo "zip=ClickGuard-$VERSION.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          ClickGuard — a macOS menu-bar utility that fixes a mouse whose worn
+          switch "chatters" (one physical click registering as two) by
+          suppressing bounce pairs at the event-tap level.
+
+          **Highlights**
+          - Menu-bar app: Enabled toggle, threshold presets 20–120 ms plus a
+            custom value (1–1000 ms), suppressed-click counter, Start at Login.
+          - CLI for measuring your mouse's actual chatter (`--observe`) and
+            debouncing in a terminal.
+          - Default threshold (80 ms) chosen from a measured chatter
+            distribution; click-sequence repair keeps double-clicks behaving
+            correctly after a suppression.
+          - Fully audited (security + correctness), 44 unit tests, zero
+            dependencies.
+
+          **Install (recommended: build from source — macOS trusts your own
+          build, no quarantine dance):**
+          ```
+          git clone https://github.com/bu56co-del/Mouse-Click-Debouncer.git
+          cd Mouse-Click-Debouncer
+          ./Scripts/make-app.sh
+          mv dist/ClickGuard.app /Applications/ && open /Applications/ClickGuard.app
+          ```
+          Then grant Accessibility when prompted.
+
+          The attached `ClickGuard-*.zip` is the ad-hoc-signed app built by CI:
+          if you use it instead, right-click → Open the first time (Gatekeeper)
+          and grant it Accessibility. Requires macOS 13+.
+
+          See the README for who this is (and isn't) for, the permission
+          gotchas, and the design/audit notes.
+          EOF
+          gh release create "$GITHUB_REF_NAME" "${{ steps.package.outputs.zip }}" \
+            --title "ClickGuard $GITHUB_REF_NAME" \
+            --notes-file notes.md

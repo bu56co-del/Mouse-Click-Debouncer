@@ -1,0 +1,14 @@
+# SwiftPM
+.build/
+.swiftpm/
+
+# App bundles assembled by Scripts/make-app.sh
+dist/
+
+# Xcode (Phase 4+)
+xcuserdata/
+DerivedData/
+*.xcodeproj
+
+# macOS
+.DS_Store

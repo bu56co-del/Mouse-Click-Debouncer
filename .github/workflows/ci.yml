@@ -1,0 +1,84 @@
+# CI for ClickGuard.
+#
+# The macOS job is the authoritative one: it compiles the real thing —
+# including the ApplicationServices/CoreGraphics code paths — and runs the
+# unit tests on the actual target platform.
+#
+# The Linux job exists because development sometimes happens from non-Mac
+# environments (e.g. Claude Code cloud sessions); it builds the pure-logic
+# subset (Config, later DebounceEngine) and runs the same unit tests, giving
+# fast feedback without a Mac. The platform-specific code is fenced with
+# `#if os(macOS)`, which is what makes this possible.
+
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: macOS build & test
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version && xcodebuild -version
+
+      - name: Build
+        run: swift build
+
+      - name: Unit tests
+        run: swift test
+
+      - name: Smoke-run --version and --help
+        run: |
+          swift run ClickGuard -- --version
+          swift run ClickGuard -- --help
+
+      # NOTE: since Phase 1 there is deliberately NO smoke-run of the main
+      # path here. GitHub's macOS runners are Accessibility-trusted, so
+      # ClickGuard would successfully create a live event tap and then sit in
+      # CFRunLoopRun() forever, hanging the job. The tap code is compiled by
+      # the build and its logic is unit-tested; the live tap is verified on a
+      # real Mac per the phase checklists.
+
+      - name: Smoke-run rejects bad arguments
+        run: |
+          set +e
+          swift run ClickGuard -- --threshold banana
+          code=$?
+          set -e
+          echo "exit code: $code"
+          test "$code" -eq 2
+
+      - name: Build ClickGuard.app bundle
+        # Assert VALUES, not just key presence — PlistBuddy Print exits 0 for
+        # any existing key, which would let a wrong LSUIElement or a stale
+        # version slide through green.
+        run: |
+          ./Scripts/make-app.sh
+          codesign --verify --strict dist/ClickGuard.app
+          PLIST=dist/ClickGuard.app/Contents/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$PLIST")" = "true"
+          V=$(sed -n 's/^public let clickGuardVersion = "\([^"]*\)".*$/\1/p' Sources/ClickGuardCore/Config.swift)
+          test -n "$V"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" = "$V"
+          test -x dist/ClickGuard.app/Contents/MacOS/ClickGuard
+
+  linux:
+    name: Linux logic build & test
+    runs-on: ubuntu-latest
+    container: swift:6.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build
+        run: swift build
+
+      - name: Unit tests
+        run: swift test
