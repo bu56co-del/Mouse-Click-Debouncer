@@ -6,12 +6,64 @@ events system-wide with a CoreGraphics event tap and swallows down/up pairs
 that arrive faster than any human can click, so a dying mouse behaves like a
 healthy one.
 
-The authoritative build plan is [SPEC.md](SPEC.md).
+## Who is this for?
+
+**You, if your mouse has started registering one click as two** — files open
+when you meant to select them, text selections collapse, drags drop. That is
+*switch chatter*: the button's worn micro-switch electrically bounces, and no
+macOS setting fixes it. ClickGuard sits between the mouse and your apps and
+swallows the bounce, so the mouse feels healthy again while you decide
+whether to repair or replace it.
+
+A good fit if you:
+
+- run **macOS 13 or newer** (Apple Silicon or Intel);
+- can paste **four terminal commands** to build it from source (~2 minutes,
+  no developer account needed — just Xcode or its Command Line Tools);
+- want something **free, open, dependency-free and tiny** that does exactly
+  one job, with the threshold tunable from a menu-bar icon.
+
+Not a fit if you:
+
+- need chatter fixed **inside games or other raw-HID software** — event taps
+  live in the window-server stream, which such apps bypass;
+- want keyboard debouncing, button remapping, or pointer tuning (pair
+  ClickGuard with LinearMouse or friends for those);
+- expect a signed, notarized, App-Store-style download — a click debouncer
+  needs the Accessibility permission and an unsandboxed event tap, so you
+  build it yourself and trust your own build.
+
+For context: the open-source mouse utilities (LinearMouse, MOS, Mac Mouse
+Fix) don't do debouncing, and the one shipping tool that does (BetterMouse)
+is paid and closed-source. That gap is why ClickGuard exists.
+
+## Install
+
+Grab the latest [release](../../releases) (source; a built `ClickGuard.app`
+zip is attached for reference), or build from source — recommended, since
+macOS quarantines downloaded unsigned apps but trusts what you build:
+
+```sh
+git clone https://github.com/bu56co-del/Mouse-Click-Debouncer.git
+cd Mouse-Click-Debouncer
+./Scripts/make-app.sh
+mv dist/ClickGuard.app /Applications/ && open /Applications/ClickGuard.app
+```
+
+Grant Accessibility when prompted, and optionally tick **Start at Login** in
+the menu. Done.
+
+(If you do use the downloaded zip instead: right-click → Open the first
+time to pass Gatekeeper, and grant it its own Accessibility permission.)
+
+The original phased build plan is [SPEC.md](SPEC.md).
 
 ## Status
 
-All phases are implemented and CI-verified (build + unit tests + bundling);
-the physical mouse checks are pending joint verification.
+All phases complete and verified in live use on the target mouse; the
+threshold default comes from a measured chatter distribution, and the
+codebase has been through a full security + bug audit (nine fixes applied,
+see the PR history).
 
 - [x] **Phase 0 — Scaffold**: SPM executable, config parsing, Accessibility check
 - [x] **Phase 1 — Observe only**: interval logging (lives on as `--observe`)
